@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 import { Sequelize, Options } from "sequelize";
 import sqlite3 from "sqlite3";
@@ -43,8 +44,20 @@ export function getSequelize(): Sequelize {
   } else {
     options.dialect = "sqlite";
     options.dialectModule = sqlite3;
-    const rawStorage = env.DATABASE_URL.replace("sqlite:", "") || "../database.sqlite";
-    options.storage = path.resolve(process.cwd(), rawStorage);
+    const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    if (isServerless) {
+      const tmpDb = "/tmp/database.sqlite";
+      if (!fs.existsSync(tmpDb)) {
+        const bundledDb = path.resolve(process.cwd(), "database.sqlite");
+        if (fs.existsSync(bundledDb)) {
+          fs.copyFileSync(bundledDb, tmpDb);
+        }
+      }
+      options.storage = tmpDb;
+    } else {
+      const rawStorage = env.DATABASE_URL.replace("sqlite:", "") || "../database.sqlite";
+      options.storage = path.resolve(process.cwd(), rawStorage);
+    }
     sequelizeInstance = new Sequelize(options);
   }
 

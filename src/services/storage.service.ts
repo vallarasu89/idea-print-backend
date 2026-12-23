@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { v4 as uuidv4 } from "uuid";
+import { getStore } from "@netlify/blobs";
 import { env } from "../config/env";
 import { logger } from "../utils/logger";
 import { MediaAsset } from "../models";
@@ -29,10 +30,16 @@ export interface UploadResult {
 
 export class StorageService {
   private uploadDir: string;
+  private useBlobs: boolean;
 
   constructor() {
-    this.uploadDir = path.resolve(process.cwd(), env.LOCAL_PRIVATE_UPLOAD_DIR);
-    if (!fs.existsSync(this.uploadDir)) {
+    this.useBlobs =
+      env.STORAGE_PROVIDER === "netlify-blobs" || Boolean(process.env.NETLIFY);
+    this.uploadDir = this.useBlobs
+      ? "/tmp/.private-uploads"
+      : path.resolve(process.cwd(), env.LOCAL_PRIVATE_UPLOAD_DIR);
+
+    if (!this.useBlobs && !fs.existsSync(this.uploadDir)) {
       fs.mkdirSync(this.uploadDir, { recursive: true });
     }
   }
@@ -64,12 +71,26 @@ export class StorageService {
     const { ext } = this.validateFile(originalFilename, mimeType, sizeBytes);
 
     const objectKey = `${uuidv4()}${ext}`;
-    const targetPath = path.join(this.uploadDir, objectKey);
 
-    await fs.promises.writeFile(targetPath, fileBuffer);
+    if (this.useBlobs) {
+      const store = getStore("artwork-uploads");
+      const arrayBuffer = fileBuffer.buffer.slice(
+        fileBuffer.byteOffset,
+        fileBuffer.byteOffset + fileBuffer.byteLength
+      ) as ArrayBuffer;
+      await store.set(objectKey, arrayBuffer, {
+        metadata: {
+          originalFilename: path.basename(originalFilename),
+          mimeType: mimeType || "application/octet-stream",
+        },
+      });
+    } else {
+      const targetPath = path.join(this.uploadDir, objectKey);
+      await fs.promises.writeFile(targetPath, fileBuffer);
+    }
 
     const asset = await MediaAsset.create({
-      storage_provider: "local",
+      storage_provider: this.useBlobs ? "s3" : "local",
       object_key: objectKey,
       original_filename: path.basename(originalFilename),
       detected_mime_type: mimeType || "application/octet-stream",
@@ -97,6 +118,17 @@ export class StorageService {
     const asset = await MediaAsset.findOne({ where: { object_key: objectKey } });
     if (!asset) return null;
 
+    if (this.useBlobs) {
+      const store = getStore("artwork-uploads");
+      const data = await store.get(asset.object_key, { type: "arrayBuffer" });
+      if (!data) return null;
+      return {
+        buffer: Buffer.from(data),
+        mimeType: asset.detected_mime_type,
+        filename: asset.original_filename,
+      };
+    }
+
     const filePath = path.join(this.uploadDir, asset.object_key);
     if (!fs.existsSync(filePath)) {
       logger.error(`File missing on disk: ${filePath}`);
@@ -116,10 +148,16 @@ export class StorageService {
     const asset = await MediaAsset.findByPk(assetId);
     if (!asset) return false;
 
-    const filePath = path.join(this.uploadDir, asset.object_key);
-    if (fs.existsSync(filePath)) {
-      await fs.promises.unlink(filePath);
+    if (this.useBlobs) {
+      const store = getStore("artwork-uploads");
+      await store.delete(asset.object_key);
+    } else {
+      const filePath = path.join(this.uploadDir, asset.object_key);
+      if (fs.existsSync(filePath)) {
+        await fs.promises.unlink(filePath);
+      }
     }
+
     await asset.destroy();
     return true;
   }

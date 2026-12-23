@@ -14,7 +14,7 @@ const envSchema = z.object({
   DATABASE_SSL: z.enum(["true", "false"]).default("false"),
   SESSION_SECRET: z.string().min(16).default("idea-print-super-secret-session-key-fallback"),
   SESSION_MAX_AGE_SECONDS: z.coerce.number().default(28800),
-  STORAGE_PROVIDER: z.enum(["local", "s3"]).default("local"),
+  STORAGE_PROVIDER: z.enum(["local", "s3", "netlify-blobs"]).default("local"),
   LOCAL_PRIVATE_UPLOAD_DIR: z.string().default("../.private-uploads"),
   MAX_UPLOAD_SIZE_MB: z.coerce.number().default(20),
   MAX_ATTACHMENTS_PER_REQUEST: z.coerce.number().default(5),

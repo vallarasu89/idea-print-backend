@@ -3,6 +3,9 @@ dist
 .env
 .env.local
 *.sqlite
+!database.sqlite
 .private-uploads
 uploads
 .DS_Store
+
+.netlify
